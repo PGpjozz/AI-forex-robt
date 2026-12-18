@@ -1,6 +1,6 @@
 """Autopilot backtest: finds a real edge, finds none in noise, never peeks."""
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 import numpy as np
 import pandas as pd
