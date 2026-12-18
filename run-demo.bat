@@ -50,7 +50,16 @@ start "Forex backend (close to stop)" /D "%~dp0backend" cmd /k .venv\Scripts\pyt
 echo  Starting the frontend on http://localhost:5173 ...
 start "Forex frontend (close to stop)" /D "%~dp0frontend" cmd /k npm run dev
 
-timeout /t 8 /nobreak >nul
+echo  Waiting for the backend to finish starting...
+set /a tries=0
+:waitloop
+curl -s -o nul http://127.0.0.1:8000/health && goto ready
+set /a tries+=1
+if %tries% geq 90 goto ready
+timeout /t 1 /nobreak >nul
+goto waitloop
+:ready
+timeout /t 2 /nobreak >nul
 start "" http://localhost:5173
 echo.
 echo  The app should now be open in your browser: http://localhost:5173
