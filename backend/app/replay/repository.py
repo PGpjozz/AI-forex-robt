@@ -1,0 +1,117 @@
+"""Persistence for replay sessions and predictions (schema: sql/002_replay_journal.sql)."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, fields
+from typing import Protocol
+
+from ..data.timeframes import Timeframe
+from .models import Outcome, Prediction, ReplaySession, Status
+
+
+class JournalRepo(Protocol):
+    def save_session(self, s: ReplaySession) -> None: ...
+    def get_session(self, session_id: str) -> ReplaySession: ...
+    def list_sessions(self) -> list[ReplaySession]: ...
+    def save_prediction(self, p: Prediction) -> None: ...
+    def list_predictions(self, session_id: str | None = None) -> list[Prediction]: ...
+
+
+class InMemoryJournalRepo:
+    def __init__(self) -> None:
+        self._sessions: dict[str, ReplaySession] = {}
+        self._predictions: dict[str, Prediction] = {}
+
+    def save_session(self, s):
+        self._sessions[s.id] = s
+
+    def get_session(self, session_id):
+        try:
+            return self._sessions[session_id]
+        except KeyError:
+            raise LookupError(f"No replay session {session_id}") from None
+
+    def list_sessions(self):
+        return list(self._sessions.values())
+
+    def save_prediction(self, p):
+        self._predictions[p.id] = p
+
+    def list_predictions(self, session_id=None):
+        ps = [p for p in self._predictions.values()
+              if session_id is None or p.session_id == session_id]
+        return sorted(ps, key=lambda p: p.made_at)
+
+
+_PRED_COLS = [f.name for f in fields(Prediction)]
+
+
+class PostgresJournalRepo:
+    def __init__(self, dsn: str) -> None:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        self._psycopg, self._dict_row, self._dsn = psycopg, dict_row, dsn
+
+    def _connect(self):
+        return self._psycopg.connect(self._dsn, row_factory=self._dict_row)
+
+    # sessions
+    def save_session(self, s):
+        with self._connect() as c:
+            c.execute(
+                """INSERT INTO replay_sessions (id, pair, start_time, end_time, clock, step_timeframe, name)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, name = EXCLUDED.name""",
+                (s.id, s.pair, s.start, s.end, s.clock, s.step_timeframe.value, s.name),
+            )
+
+    def get_session(self, session_id):
+        with self._connect() as c:
+            r = c.execute("SELECT * FROM replay_sessions WHERE id = %s", (session_id,)).fetchone()
+        if r is None:
+            raise LookupError(f"No replay session {session_id}")
+        return self._session(r)
+
+    def list_sessions(self):
+        with self._connect() as c:
+            rows = c.execute("SELECT * FROM replay_sessions ORDER BY created_at DESC").fetchall()
+        return [self._session(r) for r in rows]
+
+    @staticmethod
+    def _session(r) -> ReplaySession:
+        return ReplaySession(id=r["id"], pair=r["pair"], start=r["start_time"], end=r["end_time"],
+                             clock=r["clock"], step_timeframe=Timeframe(r["step_timeframe"]),
+                             name=r["name"])
+
+    # predictions
+    def save_prediction(self, p):
+        row = asdict(p)
+        row["timeframe"] = p.timeframe.value
+        row["status"] = p.status.value
+        row["outcome"] = p.outcome.value if p.outcome else None
+        row["tags"] = json.dumps(p.tags)
+        cols = ", ".join(_PRED_COLS)
+        vals = ", ".join(f"%({k})s" for k in _PRED_COLS)
+        updates = ", ".join(f"{k} = EXCLUDED.{k}" for k in _PRED_COLS if k != "id")
+        with self._connect() as c:
+            c.execute(f"INSERT INTO predictions ({cols}) VALUES ({vals}) "
+                      f"ON CONFLICT (id) DO UPDATE SET {updates}", row)
+
+    def list_predictions(self, session_id=None):
+        sql = "SELECT * FROM predictions"
+        args: tuple = ()
+        if session_id:
+            sql += " WHERE session_id = %s"
+            args = (session_id,)
+        with self._connect() as c:
+            rows = c.execute(sql + " ORDER BY made_at", args).fetchall()
+        out = []
+        for r in rows:
+            d = {k: r[k] for k in _PRED_COLS}
+            d["timeframe"] = Timeframe(d["timeframe"])
+            d["status"] = Status(d["status"])
+            d["outcome"] = Outcome(d["outcome"]) if d["outcome"] else None
+            d["tags"] = d["tags"] if isinstance(d["tags"], list) else json.loads(d["tags"] or "[]")
+            out.append(Prediction(**d))
+        return out
