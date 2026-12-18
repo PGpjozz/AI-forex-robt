@@ -54,7 +54,15 @@ from a terminal in this folder.
 |---|---|---|---|
 | demo | synthetic, in memory | lost on restart | `run-demo.bat` or `FOREX_MODE=demo` |
 | local | HistData files | SQLite file | `run-app.bat` or `FOREX_MODE=local` |
-| postgres | TimescaleDB (Docker) | PostgreSQL | `docker compose up -d`, then the default mode |
+| postgres | TimescaleDB (Docker) | PostgreSQL | `run-docker.bat`, or `docker compose up -d` and then the default mode |
+
+**Docker (TimescaleDB):** with Docker Desktop running, double-click **`run-docker.bat`**.
+The first time, it downloads the TimescaleDB image and copies the prices from
+`load-real-data.bat` and your local journal into the database. After that it only
+copies when you've downloaded new data, and it only *adds* journal entries the
+database doesn't have, so it never overwrites. `stop-docker.bat` stops the database;
+your data stays in a Docker volume. The PostgreSQL code has integration tests:
+`FOREX_TEST_DATABASE_URL=postgresql://forex:forex@localhost:5432/forex_test pytest tests/test_postgres.py`.
 
 Notes on HistData: prices are bid quotes (no spread), timestamps are converted
 from fixed EST to UTC, and the current month fills in as HistData publishes it.
