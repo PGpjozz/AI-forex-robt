@@ -158,7 +158,8 @@ class ReplayEngine:
 
     def _price_path(self, p: Prediction) -> pd.DataFrame:
         """Finest available bars between entry and horizon, read as of the horizon."""
-        for tf in (Timeframe.M1, p.timeframe):
+        # finest timeframe the store can provide (M1 locally, M15 online, ...)
+        for tf in (Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30, p.timeframe):
             if not tf.divides(p.timeframe):
                 continue
             n = int((p.resolve_at - p.entry_time) / tf.delta) + 5

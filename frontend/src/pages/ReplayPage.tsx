@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   api, type Candle, type Confluence, type PairInfo, type PatternResult, type Prediction,
-  type Regime, type Session, type Timeframe, TF_SECONDS, TIMEFRAMES, callLabel, fmtTime, priceDigits,
+  type Regime, type Session, type Timeframe, TF_SECONDS, availableTimeframes, callLabel, fmtTime, isLive, priceDigits,
 } from "../api";
 import { PriceChart } from "../components/PriceChart";
 import { NewSessionForm } from "../components/NewSessionForm";
@@ -31,6 +31,28 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
   const [busy, setBusy] = useState(false);
   const [jumpTo, setJumpTo] = useState("");
   const [autoRunning, setAutoRunning] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
+  const [livePair, setLivePair] = useState("");
+  const live = isLive(session);
+  const tfs: Timeframe[] = availableTimeframes(pairs.find((p) => p.pair === session?.pair)).filter((t) => t !== "M1");
+
+  useEffect(() => { api.liveStatus().then((s) => setLiveReady(s.configured)).catch(() => setLiveReady(false)); }, []);
+  useEffect(() => { if (!tfs.includes(tf) && tfs.length) setTf(tfs.includes("H1") ? "H1" : tfs[0]); }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goLive = async (pair: string) => {
+    setBusy(true); setError(null);
+    try { const r = await api.liveSession(pair); onSessionsChanged(); onSession(r.session); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  // live sessions: pull new candles and move the clock to "now" every minute
+  useEffect(() => {
+    if (!live || !session) return;
+    const tick = () => move(() => api.liveRefresh(session.id));
+    const t = setInterval(tick, 60_000);
+    return () => clearInterval(t);
+  }, [live, session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = useCallback(async (s: Session, timeframe: Timeframe) => {
     setError(null);
@@ -90,13 +112,25 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
           ))}
         </select>
         <NewSessionForm pairs={pairs} onCreated={(s) => { onSessionsChanged(); onSession(s); }} />
+        {liveReady && (
+          <span className="inline">
+            <select value={livePair} onChange={(e) => setLivePair(e.target.value)}>
+              <option value="">Live market…</option>
+              {pairs.map((p) => <option key={p.pair} value={p.pair}>{p.pair}</option>)}
+            </select>
+            <button disabled={!livePair || busy} onClick={() => goLive(livePair)}>Go live</button>
+          </span>
+        )}
         {session && (
           <>
             <div className="seg">
-              {TIMEFRAMES.filter((t) => t !== "M1").map((t) => (
+              {tfs.map((t) => (
                 <button key={t} className={t === tf ? "on" : ""} onClick={() => setTf(t)}>{t}</button>
               ))}
             </div>
+            {live ? (
+              <button disabled={busy} onClick={() => move(() => api.liveRefresh(session.id))}>↻ Refresh live data</button>
+            ) : (<>
             <div className="seg">
               {[1, 6, 24].map((n) => (
                 <button key={n} disabled={busy || atEnd || autoRunning} onClick={() => move(() => api.step(session.id, n))}
@@ -107,6 +141,7 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
             <button disabled={!jumpTo || busy || autoRunning} onClick={() => move(() => api.jump(session.id, new Date(jumpTo + "Z").toISOString()))}>
               Jump
             </button>
+            </>)}
           </>
         )}
       </div>
@@ -125,9 +160,11 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
           <section className="main">
             <div className="clockbar">
               <span className="pair">{session.pair}</span>
+              {live && <span className="tag live-tag">● LIVE</span>}
               <span>Replay clock <b>{fmtTime(session.clock)}</b></span>
               {lastClose && <span>Last close <b>{lastClose.toFixed(priceDigits(session.pair))}</b></span>}
-              <span className="muted">ends {fmtTime(session.end)}</span>
+              {!live && <span className="muted">ends {fmtTime(session.end)}</span>}
+              {live && <span className="muted">updates every minute · candles from OANDA</span>}
               {atEnd && <span className="tag warn">session finished</span>}
               {marketClosed && <span className="tag warn" title="Predictions made now all use the same stale price">
                 market closed: last candle {Math.round(staleHours)}h old</span>}
@@ -145,9 +182,9 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
                 <button className="link" onClick={() => setResolved([])}>clear</button>
               </div>
             )}
-            <AutopilotPanel session={session} timeframe={tf}
+            {!live && <AutopilotPanel session={session} timeframe={tf}
                             onProgress={(s) => { onSession(s); onSessionsChanged(); }}
-                            onRunningChange={setAutoRunning} />
+                            onRunningChange={setAutoRunning} />}
             <PatternPanel session={session} timeframe={tf} result={pattern}
                           onResult={(r) => { setPattern(r); setSuggested(r?.suggested_p_up ?? null); }} />
           </section>

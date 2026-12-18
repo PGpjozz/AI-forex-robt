@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "server.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{frontend/**,backend/tests/**,backend/data/**,backend/scripts/demo_*.py,**/node_modules/**,public/**,*.bat,*.sh,docker-compose.yml}"
+    }
+  }
+}

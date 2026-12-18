@@ -64,11 +64,6 @@ def _pred_out(p: Prediction) -> dict:
     return d
 
 
-def _not_on_autopilot(sid: str) -> None:
-    if autopilot.running_job_for(sid):
-        raise HTTPException(409, "Autopilot is running on this session. Stop it first.")
-
-
 def _bad_request(fn):
     try:
         return fn()
@@ -105,21 +100,18 @@ def candles(sid: str, timeframe: Timeframe = Timeframe.H1, lookback: int = 300,
 
 @router.post("/sessions/{sid}/step")
 def step(sid: str, body: StepIn, eng: ReplayEngine = Depends(get_engine)):
-    _not_on_autopilot(sid)
     s, resolved = _bad_request(lambda: eng.step(sid, body.bars))
     return {"session": _session_out(s), "resolved": [_pred_out(p) for p in resolved]}
 
 
 @router.post("/sessions/{sid}/jump")
 def jump(sid: str, body: JumpIn, eng: ReplayEngine = Depends(get_engine)):
-    _not_on_autopilot(sid)
     s, resolved = _bad_request(lambda: eng.jump_to(sid, body.to))
     return {"session": _session_out(s), "resolved": [_pred_out(p) for p in resolved]}
 
 
 @router.post("/sessions/{sid}/predictions")
 def predict(sid: str, body: PredictionIn, eng: ReplayEngine = Depends(get_engine)):
-    _not_on_autopilot(sid)
     return _pred_out(_bad_request(lambda: eng.predict(
         sid, body.timeframe, body.horizon_bars, body.p_up, body.target, body.stop,
         body.rationale, body.tags)))
@@ -157,24 +149,15 @@ class AutopilotIn(BaseModel):
     max_steps: int = Field(2000, ge=1, le=20_000)
 
 
-@router.post("/sessions/{sid}/autopilot")
-def start_autopilot(sid: str, body: AutopilotIn, eng: ReplayEngine = Depends(get_engine)):
-    params = autopilot.AutopilotParams(**body.model_dump())
-    job = _bad_request(lambda: autopilot.start(eng, sid, params))
-    return autopilot.status(eng, job)
+class AutopilotRunIn(AutopilotIn):
+    budget_seconds: float = Field(20.0, ge=1, le=50)
+    chunk_steps: int | None = Field(None, ge=1, le=5000)
 
 
-@router.get("/sessions/{sid}/autopilot")
-def session_autopilot(sid: str, eng: ReplayEngine = Depends(get_engine)):
-    job = autopilot.running_job_for(sid)
-    return autopilot.status(eng, job) if job else None
-
-
-@router.get("/autopilot/{job_id}")
-def autopilot_status(job_id: str, eng: ReplayEngine = Depends(get_engine)):
-    return autopilot.status(eng, _bad_request(lambda: autopilot.get(job_id)))
-
-
-@router.post("/autopilot/{job_id}/stop")
-def autopilot_stop(job_id: str, eng: ReplayEngine = Depends(get_engine)):
-    return autopilot.status(eng, _bad_request(lambda: autopilot.stop(job_id)))
+@router.post("/sessions/{sid}/autopilot/run")
+def run_autopilot(sid: str, body: AutopilotRunIn, eng: ReplayEngine = Depends(get_engine)):
+    """Run one chunk. Call again until `finished` is true (the frontend does this)."""
+    data = body.model_dump()
+    budget, chunk = data.pop("budget_seconds"), data.pop("chunk_steps")
+    params = autopilot.AutopilotParams(**data)
+    return _bad_request(lambda: autopilot.run_chunk(eng, sid, params, budget, chunk))

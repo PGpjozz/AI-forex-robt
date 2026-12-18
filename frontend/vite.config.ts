@@ -4,6 +4,8 @@ import react from "@vitejs/plugin-react";
 // The backend runs on :8000. In development, /api/* is forwarded there.
 export default defineConfig({
   plugins: [react()],
+  // `npm run build` writes the production site to ../public, which Vercel serves.
+  build: { outDir: "../public", emptyOutDir: true },
   server: {
     port: 5173,
     proxy: {

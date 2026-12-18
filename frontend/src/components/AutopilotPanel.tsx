@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type AutopilotStatus, type Session, type Timeframe, fmtTime, pct } from "../api";
+import { api, type AutopilotChunk, type Session, type Timeframe, fmtTime, pct } from "../api";
 
 interface Props {
   session: Session;
@@ -8,8 +8,13 @@ interface Props {
   onRunningChange: (running: boolean) => void;
 }
 
-const verdict = (st: AutopilotStatus) => {
-  const sc = st.score;
+interface Run {
+  status: "running" | "done" | "stopped" | "error";
+  startClock: string; last: AutopilotChunk | null; chunks: number; error?: string;
+}
+
+const verdict = (c: AutopilotChunk) => {
+  const sc = c.score;
   if (!sc.resolved) return "No graded calls yet.";
   const skill = sc.brier_skill ?? 0;
   const base = skill > 0.02 ? "Beating a coin flip" : skill > -0.02 ? "No better than a coin flip" : "Worse than a coin flip";
@@ -30,47 +35,42 @@ export function AutopilotPanel({ session, timeframe, onProgress, onRunningChange
   const [regimeFilter, setRegimeFilter] = useState(false);
   const [requireEdge, setRequireEdge] = useState(false);
   const [useCal, setUseCal] = useState(true);
-  const [st, setSt] = useState<AutopilotStatus | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const lastClock = useRef<string | null>(null);
-  const running = st?.status === "running";
+  const [run, setRun] = useState<Run | null>(null);
+  const stopRef = useRef(false);
+  const running = run?.status === "running";
 
-  // resume display if a job is already running on this session
-  useEffect(() => {
-    setSt(null); lastClock.current = null;
-    api.autopilotForSession(session.id).then((j) => { if (j) { setSt(j); setOpen(true); } }).catch(() => {});
-  }, [session.id]);
-
+  useEffect(() => { setRun(null); }, [session.id]);
   useEffect(() => onRunningChange(running), [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // poll while running
-  useEffect(() => {
-    if (!running || !st) return;
-    const t = setInterval(async () => {
-      try {
-        const j = await api.autopilotStatus(st.id);
-        setSt(j);
-        if (j.clock && j.clock !== lastClock.current) {
-          lastClock.current = j.clock;
-          onProgress(await api.session(session.id));
-        }
-      } catch (e) { setErr((e as Error).message); }
-    }, 1500);
-    return () => clearInterval(t);
-  }, [running, st?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const start = async () => {
-    setErr(null);
-    try {
-      setSt(await api.autopilotStart(session.id, {
-        timeframe, window: window_, horizon, step_bars: stepBars, min_matches: minMatches,
-        min_lean: minLean / 100, regime_filter: regimeFilter, require_edge: requireEdge, use_calibration: useCal,
-      }));
-    } catch (e) { setErr((e as Error).message); }
+    stopRef.current = false;
+    const params = {
+      timeframe, window: window_, horizon, step_bars: stepBars, min_matches: minMatches,
+      min_lean: minLean / 100, regime_filter: regimeFilter, require_edge: requireEdge,
+      use_calibration: useCal, budget_seconds: 15,
+    };
+    let state: Run = { status: "running", startClock: session.clock, last: null, chunks: 0 };
+    setRun(state);
+    // The server runs ~15 s per request (fits serverless limits); keep asking until finished.
+    while (!stopRef.current) {
+      try {
+        const c = await api.autopilotRun(session.id, params);
+        state = { ...state, last: c, chunks: state.chunks + 1 };
+        setRun(state);
+        onProgress(await api.session(session.id));
+        if (c.finished) { setRun({ ...state, status: "done" }); return; }
+      } catch (e) {
+        setRun({ ...state, status: "error", error: (e as Error).message });
+        return;
+      }
+    }
+    setRun({ ...state, status: "stopped" });
   };
-  const stop = async () => { if (st) setSt(await api.autopilotStop(st.id)); };
 
-  const sc = st?.score;
+  const c = run?.last;
+  const progress = run && c ? Math.min(1, (new Date(c.clock).getTime() - new Date(run.startClock).getTime()) /
+    Math.max(1, new Date(c.end).getTime() - new Date(run.startClock).getTime())) : 0;
+  const sc = c?.score;
   return (
     <div className={`card autopilot ${running ? "live" : ""}`}>
       <div className="card-head">
@@ -101,17 +101,16 @@ export function AutopilotPanel({ session, timeframe, onProgress, onRunningChange
           </div>
         </>
       )}
-      {err && <p className="error">{err}</p>}
-      {st && (
+      {run && (
         <>
-          <div className="progress"><div style={{ width: `${Math.round(st.progress * 100)}%` }} /></div>
+          <div className="progress"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
           <p className="small">
-            {st.status === "running" ? "Running" : st.status === "done" ? "Finished" : st.status === "stopped" ? "Stopped" : "Error"}
-            {" · "}step {st.steps_done}/{st.steps_total} · clock {fmtTime(st.clock)} · {st.calls} calls
-            {st.calibrated_calls > 0 && ` (${st.calibrated_calls} self-calibrated)`} · strategy <code>{st.params.strategy}</code>
-            {running && <button className="link" onClick={stop}>stop</button>}
+            {run.status === "running" ? "Running" : run.status === "done" ? "Finished" : run.status === "stopped" ? "Stopped" : "Error"}
+            {c && <> · clock {fmtTime(c.clock)} · {c.totals.calls} calls
+              {c.totals.calibrated_calls > 0 && ` (${c.totals.calibrated_calls} self-calibrated)`} · strategy <code>{c.strategy}</code></>}
+            {running && <button className="link" onClick={() => { stopRef.current = true; }}>stop</button>}
           </p>
-          {st.error && <p className="error">{st.error}</p>}
+          {run.error && <p className="error">{run.error}</p>}
           {sc && sc.resolved > 0 && (
             <div className="stats">
               <div><span>Graded</span><b>{sc.resolved}</b><small>{sc.open} open</small></div>
@@ -120,10 +119,10 @@ export function AutopilotPanel({ session, timeframe, onProgress, onRunningChange
               <div><span>Total pips</span><b className={(sc.total_pips ?? 0) > 0 ? "up" : "down"}>{sc.total_pips}</b><small>avg {sc.avg_pips} · before costs</small></div>
             </div>
           )}
-          {st.status !== "running" && sc && <p className="verdict small">{verdict(st)}</p>}
-          {st.status !== "running" && sc && sc.resolved > 0 && (
+          {run.status !== "running" && c && <p className="verdict small">{verdict(c)}</p>}
+          {run.status !== "running" && sc && sc.resolved > 0 && c && (
             <p className="muted small">Details: Journal tab (By tag shows results per regime and session) · Calibration tab, filter by tag
-              <code> {`strategy:${st.params.strategy}`}</code>. Pips are before spread and commission, so real results would be lower.</p>
+              <code> {`strategy:${c.strategy}`}</code>. Pips are before spread and commission, so real results would be lower.</p>
           )}
         </>
       )}

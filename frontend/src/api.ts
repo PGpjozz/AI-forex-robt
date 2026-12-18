@@ -96,14 +96,14 @@ export interface AutopilotSettings {
   min_matches: number; min_lean: number; regime_filter: boolean; require_edge: boolean;
   use_calibration: boolean; max_steps: number;
 }
-export interface AutopilotStatus {
-  id: string; session_id: string; status: "running" | "done" | "stopped" | "error";
-  steps_done: number; steps_total: number; progress: number; calls: number;
-  skipped_no_lean: number; skipped_closed: number; calibrated_calls: number;
-  clock: string | null; started_at: string; finished_at: string | null; error: string | null;
-  params: AutopilotSettings & { strategy: string };
+export interface AutopilotChunk {
+  steps: number; calls: number; calibrated_calls: number; skipped_closed: number; skipped_no_lean: number;
+  clock: string; end: string; finished: boolean; strategy: string;
+  totals: { calls: number; calibrated_calls: number };
   score: Score;
 }
+export interface AuthStatus { auth_required: boolean; configured: boolean; authenticated: boolean }
+export interface LiveStatus { configured: boolean; environment: string }
 
 export class ApiError extends Error {}
 
@@ -112,6 +112,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+  if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("fpl:auth"));
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try {
@@ -140,7 +141,15 @@ const post = <T,>(path: string, body: unknown) =>
   req<T>(path, { method: "POST", body: JSON.stringify(body) });
 
 export const api = {
-  health: () => req<{ status: string; demo: boolean }>("/health"),
+  health: () => req<{ status: string; demo: boolean; mode: string; database_ready?: boolean }>("/health"),
+  authStatus: () => req<AuthStatus>("/auth/status"),
+  login: (password: string) => post<{ ok: boolean }>("/auth/login", { password }),
+  logout: () => post<{ ok: boolean }>("/auth/logout", {}),
+  liveStatus: () => req<LiveStatus>("/live/status"),
+  liveSession: (pair: string) => post<{ session: Session }>("/live/sessions", { pair }),
+  liveRefresh: (sid: string) => post<{ session: Session; resolved: Prediction[] }>(`/live/sessions/${sid}/refresh`, {}),
+  autopilotRun: (sid: string, b: Partial<AutopilotSettings> & { budget_seconds?: number }) =>
+    post<AutopilotChunk>(`/replay/sessions/${sid}/autopilot/run`, b),
   pairs: () => req<PairInfo[]>("/pairs"),
 
   sessions: () => req<Session[]>("/replay/sessions"),
@@ -170,11 +179,6 @@ export const api = {
     req<{ raw_p_up: number; calibrated_p_up: number; map: { fitted: boolean; note: string } }>(
       `/replay/sessions/${sid}/calibration/adjust${qs({ p_up })}`),
 
-  autopilotStart: (sid: string, b: Partial<AutopilotSettings>) =>
-    post<AutopilotStatus>(`/replay/sessions/${sid}/autopilot`, b),
-  autopilotForSession: (sid: string) => req<AutopilotStatus | null>(`/replay/sessions/${sid}/autopilot`),
-  autopilotStatus: (id: string) => req<AutopilotStatus>(`/replay/autopilot/${id}`),
-  autopilotStop: (id: string) => post<AutopilotStatus>(`/replay/autopilot/${id}/stop`, {}),
   session: (sid: string) => req<Session>(`/replay/sessions/${sid}`),
 
   calibration: (p: { tag?: string; pair?: string }) => req<CalibrationReport>(`/calibration${qs(p)}`),
@@ -195,5 +199,12 @@ export const fmtPrice = (pair: string, x: number | null | undefined) =>
 /** "▲ 65%" / "▼ 65%": the call's direction and how confident it is in that direction. */
 export const callLabel = (p: { direction: "up" | "down"; confidence: number }) =>
   `${p.direction === "up" ? "▲" : "▼"} ${Math.round(p.confidence * 100)}%`;
+export const isLive = (s: Session | null | undefined) => !!s && s.name.startsWith("LIVE · ");
+/** Timeframes the stored data can build (a stored tf must divide it). */
+export const availableTimeframes = (info?: PairInfo): Timeframe[] => {
+  if (!info) return TIMEFRAMES;
+  const stored = info.timeframes.map((t) => TF_SECONDS[t as Timeframe]).filter(Boolean);
+  return TIMEFRAMES.filter((t) => stored.some((b) => TF_SECONDS[t] % b === 0));
+};
 export const pct = (x: number | null | undefined, digits = 0) =>
   x === null || x === undefined ? "—" : `${(x * 100).toFixed(digits)}%`;

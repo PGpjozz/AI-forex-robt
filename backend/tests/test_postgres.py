@@ -41,6 +41,13 @@ def apply_schema(dsn):
                 c.execute(s)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _close_pools():
+    yield
+    from app.db import close_all
+    close_all()
+
+
 @pytest.fixture(scope="module")
 def pg():
     apply_schema(DSN)
@@ -135,3 +142,25 @@ def test_import_local_to_db(tmp_path, monkeypatch, pg):
     # unchanged files -> skipped
     monkeypatch.setattr("sys.argv", ["x", "--data-dir", str(tmp_path)])
     assert import_local_to_db.main() == 0
+
+
+def test_upload_to_cloud(tmp_path, monkeypatch, pg):
+    import io
+
+    from app.data.loaders import load_histdata_m1
+    from app.data.local_files import import_m1
+    from scripts import upload_to_cloud
+    from scripts.init_db import apply_schema as init_schema
+    from tests.test_local_mode import histdata_csv
+
+    init_schema(DSN, verbose=False)            # re-running the schema is safe
+    m1 = load_histdata_m1(io.StringIO(histdata_csv("2024-03-04 00:00", 3 * 1440)))
+    import_m1(tmp_path, "AUDUSD", m1)
+    monkeypatch.setenv("CLOUD_DATABASE_URL", DSN)
+    assert upload_to_cloud.main([str(tmp_path)]) == 0
+    store = PostgresCandleStore(DSN)
+    assert store.stored_timeframes("AUDUSD") == [Timeframe.M15, Timeframe.H1]
+    m15 = store.fetch("AUDUSD", Timeframe.M15, m1.open_time.iloc[0], m1.open_time.iloc[-1])
+    assert len(m15) == 3 * 96
+    monkeypatch.setenv("CLOUD_DATABASE_URL", "not a url")
+    assert upload_to_cloud.main([str(tmp_path)]) == 1

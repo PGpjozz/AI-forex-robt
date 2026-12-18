@@ -35,6 +35,28 @@ Demo data is a correlated random walk for EURUSD, GBPUSD, USDCHF and USDJPY.
 It has no real edge, so expect "no skill" scores. That's the honest answer.
 Demo sessions live in memory and disappear when the backend restarts.
 
+## Online (Vercel + Neon), with password login and live OANDA data
+
+The repo deploys to Vercel as one project. `server.py` serves the API under `/api`,
+and `public/` (the built frontend, via `cd frontend && npm run build`) is served at `/`.
+
+1. **Database:** in the Vercel project, open Storage, then Create Database and choose **Neon**
+   (free; pick the Washington, D.C. / us-east region, near the functions). This sets `DATABASE_URL`.
+2. **Password:** under Settings, then Environment Variables, add `APP_PASSWORD`. Without it the
+   hosted app stays locked. Changing it logs out every device.
+3. **Your data:** double-click **`upload-to-cloud.bat`** and paste the Neon connection string
+   (Storage, then your database, then show secret). It uploads 15-minute and 1-hour candles
+   (small enough for Neon's free 0.5 GB) and your local journal. Re-run it after
+   `load-real-data.bat` to add new months.
+4. **Live market (optional):** create a free OANDA practice account, generate an API token,
+   then add `OANDA_API_TOKEN` (and `OANDA_ENV=practice`) in Vercel and redeploy. On the Replay
+   screen, choose *Live market…* and then *Go live*. A live session pulls the newest finished
+   candles every minute, and its clock is "now", so predictions are graded as real candles arrive.
+5. Redeploy after changing settings (Deployments, then ⋯, then Redeploy).
+
+Online, the autopilot runs in ~15-second chunks: the page keeps requesting more until
+it's done, so keep the tab open. Results are identical however a run is chunked (tested).
+
 ## Real price data (Windows, no Docker needed)
 
 1. Double-click **`load-real-data.bat`**. It downloads free 1-minute history

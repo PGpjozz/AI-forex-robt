@@ -64,6 +64,11 @@ class TimeGate:
         _assert_no_lookahead(result, as_of)
         return result
 
+    def ingest_target(self):
+        """The underlying store, for WRITING new candles only (live sync, imports).
+        Reads must still go through get_data_as_of()."""
+        return self._store
+
     def catalog(self) -> list[dict]:
         """Which pairs exist and their date ranges. Metadata only — no prices."""
         out = []

@@ -1,5 +1,4 @@
 """Autopilot backtest: finds a real edge, finds none in noise, never peeks."""
-import time
 from datetime import timedelta, timezone
 
 import numpy as np
@@ -36,21 +35,34 @@ def engine_for(df):
 PARAMS = dict(window=24, horizon=12, k=25, step_bars=6, min_matches=20)
 
 
-def run(df, start_h, end_h, **kw):
+class Result:
+    """Accumulates chunk results like the frontend does."""
+    def __init__(self):
+        self.calls = self.calibrated_calls = self.steps = self.chunks = 0
+        self.last = None
+
+
+def run(df, start_h, end_h, chunk_steps=None, **kw):
     eng = engine_for(df)
     t0 = df.open_time.iloc[0].to_pydatetime()
     s = eng.create_session("EURUSD", t0 + timedelta(hours=start_h), t0 + timedelta(hours=end_h))
-    job = autopilot.start(eng, s.id, AutopilotParams(**(PARAMS | kw)), background=False)
-    return eng, s, job
+    res = Result()
+    params = AutopilotParams(**(PARAMS | kw))
+    while True:
+        r = autopilot.run_chunk(eng, s.id, params, budget_seconds=600, max_steps=chunk_steps)
+        res.calls += r["calls"]; res.calibrated_calls += r["calibrated_calls"]
+        res.steps += r["steps"]; res.chunks += 1; res.last = r
+        if r["finished"]:
+            return eng, s, res
 
 
 def test_finds_planted_edge_and_self_calibrates():
     eng, s, job = run(planted_h1(), 2000, 4400)
-    st = autopilot.status(eng, job)
-    assert job.status == "done" and job.steps_done == job.steps_total
+    st = job.last
+    assert st["finished"] and job.steps == 400
     assert st["score"]["resolved"] >= 150
     assert st["score"]["brier_skill"] > 0.1
-    assert job.calibrated_calls > 0
+    assert job.calibrated_calls > 0 and st["totals"]["calibrated_calls"] == job.calibrated_calls
     preds = eng.repo.list_predictions(s.id)
     assert all("autopilot" in p.tags and any(t.startswith("strategy:") for t in p.tags) for p in preds)
     # calibration kicks in only after enough calls had been graded
@@ -62,7 +74,7 @@ def test_finds_planted_edge_and_self_calibrates():
 
 def test_no_skill_on_random_walk():
     eng, _, job = run(random_h1(), 1500, 3900)
-    sc = autopilot.status(eng, job)["score"]
+    sc = job.last["score"]
     assert sc["resolved"] >= 50
     assert abs(sc["brier_skill"]) < 0.1
 
@@ -85,27 +97,32 @@ def test_require_edge_makes_fewer_calls():
     assert strict.calls < loose.calls
 
 
-def test_api_locks_session_and_can_stop():
+def test_chunking_does_not_change_results():
+    df = planted_h1()
+    a_eng, a_s, a = run(df, 2000, 2900)
+    b_eng, b_s, b = run(df, 2000, 2900, chunk_steps=7)
+    key = lambda e, s: [(p.made_at, p.p_up, p.status, p.exit_price, tuple(p.tags))
+                        for p in e.repo.list_predictions(s.id)]
+    assert b.chunks > a.chunks >= 1
+    assert key(a_eng, a_s) == key(b_eng, b_s)
+
+
+def test_api_chunked_run():
     from app.api import replay as replay_api
     from app.main import app
 
-    eng = engine_for(random_h1(6000))
+    eng = engine_for(random_h1(3000))
     replay_api.set_engine(eng)
     c = TestClient(app)
-    s = c.post("/replay/sessions", json={"pair": "EURUSD", "start": "2023-03-15T00:00:00Z",
-                                          "end": "2023-09-01T00:00:00Z"}).json()
-    j = c.post(f"/replay/sessions/{s['id']}/autopilot",
-               json={"window": 24, "horizon": 6, "step_bars": 1}).json()
-    assert j["status"] == "running" and j["steps_total"] > 100
-    assert c.post(f"/replay/sessions/{s['id']}/step", json={"bars": 1}).status_code == 409
-    assert c.post(f"/replay/sessions/{s['id']}/autopilot", json={}).status_code == 400
-    assert c.get(f"/replay/sessions/{s['id']}/autopilot").json()["id"] == j["id"]
-    c.post(f"/replay/autopilot/{j['id']}/stop")
-    for _ in range(100):
-        st = c.get(f"/replay/autopilot/{j['id']}").json()
-        if st["status"] != "running":
+    s = c.post("/replay/sessions", json={"pair": "EURUSD", "start": "2023-03-01T00:00:00Z",
+                                          "end": "2023-03-20T00:00:00Z"}).json()
+    body = {"window": 24, "horizon": 6, "step_bars": 3, "chunk_steps": 10}
+    chunks = 0
+    while True:
+        r = c.post(f"/replay/sessions/{s['id']}/autopilot/run", json=body)
+        assert r.status_code == 200, r.text
+        chunks += 1
+        if r.json()["finished"]:
             break
-        time.sleep(0.05)
-    assert st["status"] == "stopped" and st["steps_done"] < st["steps_total"]
-    assert c.post(f"/replay/sessions/{s['id']}/step", json={"bars": 1}).status_code == 200
-    assert c.get(f"/replay/sessions/{s['id']}/autopilot").json() is None
+    assert chunks > 3 and r.json()["score"]["total"] == r.json()["totals"]["calls"]
+    assert c.post(f"/replay/sessions/{s['id']}/autopilot/run", json=body).status_code == 400

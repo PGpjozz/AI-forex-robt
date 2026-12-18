@@ -58,13 +58,24 @@ _PRED_COLS = [f.name for f in fields(Prediction)]
 
 class PostgresJournalRepo:
     def __init__(self, dsn: str) -> None:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        self._psycopg, self._dict_row, self._dsn = psycopg, dict_row, dsn
+        self._dsn = dsn
 
     def _connect(self):
-        return self._psycopg.connect(self._dsn, row_factory=self._dict_row)
+        from contextlib import contextmanager
+
+        from psycopg.rows import dict_row, tuple_row
+
+        from ..db import pool
+
+        @contextmanager
+        def conn():
+            with pool(self._dsn).connection() as c:
+                c.row_factory = dict_row
+                try:
+                    yield c
+                finally:
+                    c.row_factory = tuple_row  # pooled connection goes back as it came
+        return conn()
 
     # sessions
     def save_session(self, s):
