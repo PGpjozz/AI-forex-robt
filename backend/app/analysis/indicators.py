@@ -45,6 +45,21 @@ def adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
 
 
 def rolling_pct_rank(s: pd.Series, n: int) -> pd.Series:
-    """Where the latest value sits among the previous n values (0..1). Causal."""
-    return s.rolling(n, min_periods=max(20, n // 5)).apply(
-        lambda w: (w[:-1] < w[-1]).mean(), raw=True)
+    """Share of the previous (up to n-1) values below the current one (0..1). Causal.
+
+    Same result as s.rolling(n, min_periods).apply(lambda w: (w[:-1] < w[-1]).mean()),
+    but vectorised: one pass per lag instead of one Python call per bar.
+    """
+    x = s.to_numpy(dtype=float)
+    m = len(x)
+    min_periods = max(20, n // 5)
+    below = np.zeros(m)
+    for k in range(1, n):
+        if k >= m:
+            break
+        below[k:] += x[:-k] < x[k:]
+    prev_count = np.minimum(np.arange(m), n - 1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = below / prev_count
+    out[np.arange(m) + 1 < min_periods] = np.nan
+    return pd.Series(out, index=s.index)

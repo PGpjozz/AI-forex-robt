@@ -91,6 +91,20 @@ export interface CalibrationReport {
                     examples: Record<string, number> };
 }
 
+export interface AutopilotSettings {
+  timeframe: Timeframe; window: number; horizon: number; k: number; step_bars: number;
+  min_matches: number; min_lean: number; regime_filter: boolean; require_edge: boolean;
+  use_calibration: boolean; max_steps: number;
+}
+export interface AutopilotStatus {
+  id: string; session_id: string; status: "running" | "done" | "stopped" | "error";
+  steps_done: number; steps_total: number; progress: number; calls: number;
+  skipped_no_lean: number; skipped_closed: number; calibrated_calls: number;
+  clock: string | null; started_at: string; finished_at: string | null; error: string | null;
+  params: AutopilotSettings & { strategy: string };
+  score: Score;
+}
+
 export class ApiError extends Error {}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -155,6 +169,13 @@ export const api = {
   calibrated: (sid: string, p_up: number) =>
     req<{ raw_p_up: number; calibrated_p_up: number; map: { fitted: boolean; note: string } }>(
       `/replay/sessions/${sid}/calibration/adjust${qs({ p_up })}`),
+
+  autopilotStart: (sid: string, b: Partial<AutopilotSettings>) =>
+    post<AutopilotStatus>(`/replay/sessions/${sid}/autopilot`, b),
+  autopilotForSession: (sid: string) => req<AutopilotStatus | null>(`/replay/sessions/${sid}/autopilot`),
+  autopilotStatus: (id: string) => req<AutopilotStatus>(`/replay/autopilot/${id}`),
+  autopilotStop: (id: string) => post<AutopilotStatus>(`/replay/autopilot/${id}/stop`, {}),
+  session: (sid: string) => req<Session>(`/replay/sessions/${sid}`),
 
   calibration: (p: { tag?: string; pair?: string }) => req<CalibrationReport>(`/calibration${qs(p)}`),
   correlation: (p: { pairs: string[]; timeframe: Timeframe; as_of?: string; window?: number }) =>

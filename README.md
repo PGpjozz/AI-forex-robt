@@ -79,6 +79,18 @@ you outgrow local files.
 | **Calibration** | Verdict, reliability diagram with 95% ranges, overconfidence, automatic correction table, Brier breakdown, rolling Brier. |
 | **Correlation** | Correlation heatmap (long-run and recent), breakdown and lead-lag notes, and an exposure check showing net currency exposure and hidden double bets before you approve trades. |
 
+**🤖 Autopilot (backtest):** on the Replay screen, open *Autopilot*, then *Run autopilot*.
+The pattern search makes the calls by itself from the replay clock to the session end.
+Every few candles it searches, and when the matches lean far enough from 50% it logs a
+prediction tagged `autopilot` and `strategy:…`, then steps forward so calls get graded.
+You see live progress, hit rate, Brier skill and pips (before spread and costs).
+Options: *same regime only*, *only clear edges* (call only when the 95% range excludes
+the baseline), and *self-calibrate*. Self-calibration corrects probabilities using
+earlier autopilot calls that were already graded by the clock: it learns as it goes,
+without lookahead, starting after 30 graded calls. Use a fresh session per run. Manual
+controls are paused while it runs. A tested guarantee: results are identical whether or
+not data after the session end exists.
+
 Guardrails enforced by the backend, not just the UI:
 - no lookahead anywhere
 - no backdated predictions

@@ -6,6 +6,7 @@ import {
 import { PriceChart } from "../components/PriceChart";
 import { NewSessionForm } from "../components/NewSessionForm";
 import { PatternPanel } from "../components/PatternPanel";
+import { AutopilotPanel } from "../components/AutopilotPanel";
 import { PredictionForm } from "../components/PredictionForm";
 import { ContextPanel } from "../components/ContextPanel";
 
@@ -29,6 +30,7 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [jumpTo, setJumpTo] = useState("");
+  const [autoRunning, setAutoRunning] = useState(false);
 
   const refresh = useCallback(async (s: Session, timeframe: Timeframe) => {
     setError(null);
@@ -48,7 +50,7 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
   }, [session?.id, session?.clock, tf, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const move = async (fn: () => Promise<{ session: Session; resolved: Prediction[] }>) => {
-    if (!session || busy) return;
+    if (!session || busy || autoRunning) return;
     setBusy(true);
     try {
       const r = await fn();
@@ -97,12 +99,12 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
             </div>
             <div className="seg">
               {[1, 6, 24].map((n) => (
-                <button key={n} disabled={busy || atEnd} onClick={() => move(() => api.step(session.id, n))}
+                <button key={n} disabled={busy || atEnd || autoRunning} onClick={() => move(() => api.step(session.id, n))}
                         title={`Advance ${n} × ${session.step_timeframe}`}>+{n} {session.step_timeframe}</button>
               ))}
             </div>
             <input type="datetime-local" value={jumpTo} onChange={(e) => setJumpTo(e.target.value)} />
-            <button disabled={!jumpTo || busy} onClick={() => move(() => api.jump(session.id, new Date(jumpTo + "Z").toISOString()))}>
+            <button disabled={!jumpTo || busy || autoRunning} onClick={() => move(() => api.jump(session.id, new Date(jumpTo + "Z").toISOString()))}>
               Jump
             </button>
           </>
@@ -143,13 +145,17 @@ export function ReplayPage({ pairs, sessions, session, onSession, onSessionsChan
                 <button className="link" onClick={() => setResolved([])}>clear</button>
               </div>
             )}
+            <AutopilotPanel session={session} timeframe={tf}
+                            onProgress={(s) => { onSession(s); onSessionsChanged(); }}
+                            onRunningChange={setAutoRunning} />
             <PatternPanel session={session} timeframe={tf} result={pattern}
                           onResult={(r) => { setPattern(r); setSuggested(r?.suggested_p_up ?? null); }} />
           </section>
           <aside className="side">
             <ContextPanel regime={regime} confluence={confluence} timeframe={tf} />
+            {autoRunning ? <div className="card"><h3>Log a prediction</h3><p className="muted">Paused while the autopilot runs.</p></div> :
             <PredictionForm session={session} timeframe={tf} lastClose={lastClose} suggested={suggested} marketClosed={marketClosed}
-                            onCreated={() => refresh(session, tf)} />
+                            onCreated={() => refresh(session, tf)} />}
             <div className="card">
               <h3>Open predictions <span className="muted">({open.length})</span></h3>
               {open.length === 0 && <p className="muted">None open.</p>}

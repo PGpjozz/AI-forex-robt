@@ -18,28 +18,38 @@ class JournalRepo(Protocol):
 
 
 class InMemoryJournalRepo:
+    """Thread-safe (the autopilot writes from a background thread while the API reads)."""
+
     def __init__(self) -> None:
+        import threading
+
         self._sessions: dict[str, ReplaySession] = {}
         self._predictions: dict[str, Prediction] = {}
+        self._lock = threading.RLock()
 
     def save_session(self, s):
-        self._sessions[s.id] = s
+        with self._lock:
+            self._sessions[s.id] = s
 
     def get_session(self, session_id):
-        try:
-            return self._sessions[session_id]
-        except KeyError:
-            raise LookupError(f"No replay session {session_id}") from None
+        with self._lock:
+            try:
+                return self._sessions[session_id]
+            except KeyError:
+                raise LookupError(f"No replay session {session_id}") from None
 
     def list_sessions(self):
-        return list(self._sessions.values())
+        with self._lock:
+            return list(self._sessions.values())
 
     def save_prediction(self, p):
-        self._predictions[p.id] = p
+        with self._lock:
+            self._predictions[p.id] = p
 
     def list_predictions(self, session_id=None):
-        ps = [p for p in self._predictions.values()
-              if session_id is None or p.session_id == session_id]
+        with self._lock:
+            ps = [p for p in self._predictions.values()
+                  if session_id is None or p.session_id == session_id]
         return sorted(ps, key=lambda p: p.made_at)
 
 

@@ -111,3 +111,8 @@ svg .dot { fill: var(--accent); stroke: #fff; stroke-width: 1; }
 .ccy { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 15px; }
 
 @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+
+.autopilot.live { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.progress { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
+.progress > div { height: 100%; background: var(--accent); transition: width .4s; }
+code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
