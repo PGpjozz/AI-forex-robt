@@ -8,7 +8,11 @@ patterns, log probabilistic predictions, and find out honestly whether they work
 
 ## Quick start: try it in 2 minutes (no database)
 
-Two terminals:
+**Windows:** install [Python 3.10+](https://www.python.org/downloads/) (tick "Add python.exe to PATH")
+and [Node.js LTS](https://nodejs.org/), then double-click **`run-demo.bat`**.
+**macOS/Linux:** `./run-demo.sh`.
+
+Or by hand, in two terminals:
 
 ```
 # 1. backend with built-in synthetic demo data
