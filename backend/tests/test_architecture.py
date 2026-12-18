@@ -4,7 +4,7 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app"
 ALLOWED = {APP / "data" / "time_gate.py", APP / "data" / "store.py",
-           APP / "data" / "loaders.py", APP / "main.py"}  # main only wires up the store
+           APP / "data" / "loaders.py", APP / "data" / "local_files.py", APP / "main.py"}  # main only wires up the store
 
 
 def test_no_module_bypasses_the_time_gate():

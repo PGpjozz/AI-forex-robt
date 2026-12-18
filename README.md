@@ -35,8 +35,32 @@ Demo data is a correlated random walk for EURUSD, GBPUSD, USDCHF and USDJPY.
 It has no real edge, so expect "no skill" scores. That's the honest answer.
 Demo sessions live in memory and disappear when the backend restarts.
 
-For real use, follow *Setup* below (Docker + TimescaleDB + real price data)
-and run the backend **without** `FOREX_DEMO`.
+## Real price data (Windows, no Docker needed)
+
+1. Double-click **`load-real-data.bat`**. It downloads free 1-minute history
+   from HistData.com for EURUSD, GBPUSD, USDJPY and USDCHF, about the last 5 years.
+   That's roughly 150–250 MB and takes 10–30 minutes. You can re-run it any time
+   to fetch new months; files already downloaded are reused.
+2. Double-click **`run-app.bat`** to use the app on that data.
+
+The data is stored in `backend\data\candles` as 5-minute and 1-hour candles.
+M15, H4 and D1 are built from those. Your replay sessions and predictions are
+saved in `backend\data\journal.sqlite`, so they survive restarts. Back that file up.
+
+Other pairs or years: run `load-real-data.bat --pairs AUDUSD EURJPY --from-year 2020`
+from a terminal in this folder.
+
+| Mode | Data | Journal | Start with |
+|---|---|---|---|
+| demo | synthetic, in memory | lost on restart | `run-demo.bat` or `FOREX_MODE=demo` |
+| local | HistData files | SQLite file | `run-app.bat` or `FOREX_MODE=local` |
+| postgres | TimescaleDB (Docker) | PostgreSQL | `docker compose up -d`, then the default mode |
+
+Notes on HistData: prices are bid quotes (no spread), timestamps are converted
+from fixed EST to UTC, and the current month fills in as HistData publishes it.
+
+The *Setup* section below describes the PostgreSQL/TimescaleDB route, for when
+you outgrow local files.
 
 ## The app
 

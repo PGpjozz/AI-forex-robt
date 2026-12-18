@@ -35,10 +35,28 @@ def _demo_setup() -> None:
     replay_api.set_engine(ReplayEngine(time_gate.current_gate(), InMemoryJournalRepo()))
 
 
+def _local_setup() -> None:
+    """FOREX_MODE=local: real price files from scripts/download_histdata.py + SQLite journal."""
+    import os
+
+    from .data.local_files import load_store
+    from .replay.repository import SqliteJournalRepo
+
+    store = load_store(config.DATA_DIR)
+    if not store.pairs():
+        raise RuntimeError(f"No price data in {config.DATA_DIR}. Run load-real-data.bat first "
+                           "(or python -m scripts.download_histdata).")
+    time_gate.configure(store)
+    replay_api.set_engine(ReplayEngine(time_gate.current_gate(),
+                                       SqliteJournalRepo(os.path.join(config.DATA_DIR, "journal.sqlite"))))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if config.DEMO_MODE:
+    if config.MODE == "demo":
         _demo_setup()
+    elif config.MODE == "local":
+        _local_setup()
     else:
         time_gate.configure(PostgresCandleStore(config.DATABASE_URL))
         replay_api.set_engine(ReplayEngine(time_gate.current_gate(),
@@ -55,7 +73,7 @@ app.include_router(insights_api.router)
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "demo": config.DEMO_MODE}
+    return {"status": "ok", "demo": config.MODE == "demo", "mode": config.MODE}
 
 
 @app.get("/pairs")
