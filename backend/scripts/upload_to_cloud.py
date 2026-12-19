@@ -40,6 +40,10 @@ def frames_for(data_dir: Path):
 def main(argv: list[str] | None = None) -> int:
     data_dir = Path(argv[0]) if argv else Path(config.DATA_DIR)
     dsn = os.getenv("CLOUD_DATABASE_URL", "").strip()
+    saved = data_dir / "cloud_database_url.txt"   # optional; data/ is never committed
+    if not dsn and saved.exists():
+        dsn = saved.read_text().strip()
+        print(f"Using the connection string saved in {saved}.")
     if not dsn:
         print("Paste your Neon connection string (it starts with postgresql://).")
         print("Typing is hidden. Right-click or Ctrl+V to paste, then press Enter.")
